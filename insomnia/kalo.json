@@ -1,0 +1,22 @@
+{
+  "_type": "export", "__export_format": 4, "__export_source": "kalo-backend",
+  "resources": [
+    {"_id": "wrk_kalo", "_type": "workspace", "name": "Kalo backend", "scope": "collection"},
+    {"_id": "env_kalo", "_type": "environment", "parentId": "wrk_kalo", "name": "Base",
+     "data": {"base": "http://127.0.0.1:8080/api/v1", "clave": ""}},
+    {"_id": "req_01", "_type": "request", "parentId": "wrk_kalo", "name": "Buscar producto", "method": "GET", "url": "{{ _.base }}/alimentos/7861001237429", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}]},
+    {"_id": "req_02", "_type": "request", "parentId": "wrk_kalo", "name": "Guardar producto propio", "method": "PUT", "url": "{{ _.base }}/alimentos/7862127130502", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}], "body": {"mimeType": "application/json", "text": "{\"nombre\": \"Forestea\", \"kcalPor100Gramos\": 15, \"cantidadEnvase\": 500}"}},
+    {"_id": "req_03", "_type": "request", "parentId": "wrk_kalo", "name": "Registrar comida (201)", "method": "POST", "url": "{{ _.base }}/comidas", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}], "body": {"mimeType": "application/json", "text": "{\"nombre\": \"Galak\", \"kcalPor100Gramos\": 550, \"gramos\": 20}"}},
+    {"_id": "req_04", "_type": "request", "parentId": "wrk_kalo", "name": "Comida inválida (400)", "method": "POST", "url": "{{ _.base }}/comidas", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}], "body": {"mimeType": "application/json", "text": "{\"nombre\": \"\", \"kcalPor100Gramos\": 2000, \"gramos\": 0}"}},
+    {"_id": "req_05", "_type": "request", "parentId": "wrk_kalo", "name": "Comidas del día", "method": "GET", "url": "{{ _.base }}/comidas?fecha=2026-12-10", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}]},
+    {"_id": "req_06", "_type": "request", "parentId": "wrk_kalo", "name": "Borrar comida (204)", "method": "DELETE", "url": "{{ _.base }}/comidas/1", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}]},
+    {"_id": "req_07", "_type": "request", "parentId": "wrk_kalo", "name": "Registrar peso", "method": "POST", "url": "{{ _.base }}/pesos", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}], "body": {"mimeType": "application/json", "text": "{\"kilos\": 94.0}"}},
+    {"_id": "req_08", "_type": "request", "parentId": "wrk_kalo", "name": "Historial de peso", "method": "GET", "url": "{{ _.base }}/pesos", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}]},
+    {"_id": "req_09", "_type": "request", "parentId": "wrk_kalo", "name": "Crear rutina (1:N)", "method": "POST", "url": "{{ _.base }}/rutinas", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}], "body": {"mimeType": "application/json", "text": "{\"nombre\": \"Torso 1\", \"ejercicios\": [{\"nombre\": \"Remo\", \"series\": 4, \"repeticiones\": 10}]}"}},
+    {"_id": "req_10", "_type": "request", "parentId": "wrk_kalo", "name": "Listar rutinas", "method": "GET", "url": "{{ _.base }}/rutinas", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}]},
+    {"_id": "req_11", "_type": "request", "parentId": "wrk_kalo", "name": "Anotar serie", "method": "POST", "url": "{{ _.base }}/ejercicios/1/series", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}], "body": {"mimeType": "application/json", "text": "{\"kilos\": 40, \"repeticiones\": 10}"}},
+    {"_id": "req_12", "_type": "request", "parentId": "wrk_kalo", "name": "Progreso y sugerencia", "method": "GET", "url": "{{ _.base }}/ejercicios/1/progreso", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}]},
+    {"_id": "req_13", "_type": "request", "parentId": "wrk_kalo", "name": "Sincronizar (todo o nada)", "method": "POST", "url": "{{ _.base }}/sincronizacion", "headers": [{"name": "Authorization", "value": "Bearer {{ _.clave }}"}], "body": {"mimeType": "application/json", "text": "{\"desde\": 0, \"cambios\": {\"comidas\": [], \"pesos\": [], \"rutinas\": [], \"series\": [], \"productos\": []}}"}},
+    {"_id": "req_14", "_type": "request", "parentId": "wrk_kalo", "name": "Sin clave (401)", "method": "GET", "url": "{{ _.base }}/pesos", "headers": []}
+  ]
+}
