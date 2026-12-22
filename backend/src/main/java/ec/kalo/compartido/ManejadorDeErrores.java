@@ -3,9 +3,11 @@ package ec.kalo.compartido;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.MessageSourceResolvable;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
@@ -17,12 +19,15 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 /** Convierte las excepciones en respuestas de error (RFC 9457) con mensajes en español. */
 @RestControllerAdvice
 class ManejadorDeErrores {
 
 	private static final Logger log = LoggerFactory.getLogger(ManejadorDeErrores.class);
+	static final String CHOCA_CON_LO_GUARDADO = "Los datos chocan con otros ya guardados (por ejemplo, un identificador "
+			+ "repetido). Revisa lo que enviaste e intenta otra vez.";
 
 	@ExceptionHandler(RecursoNoEncontradoException.class)
 	ProblemDetail noEncontrado(RecursoNoEncontradoException excepcion) {
@@ -38,6 +43,27 @@ class ManejadorDeErrores {
 	ProblemDetail servicioExterno(ServicioExternoNoDisponibleException excepcion) {
 		log.warn("Falló un servicio externo", excepcion);
 		return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, excepcion.getMessage());
+	}
+
+	@ExceptionHandler(ConflictoException.class)
+	ProblemDetail conflicto(ConflictoException excepcion) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, excepcion.getMessage());
+	}
+
+	/**
+	 * La base rechazó un dato repetido u otra restricción (por ejemplo, un id que ya usa otro registro). Ni la
+	 * respuesta ni el log llevan el SQL, el nombre de la restricción ni los valores: pueden ser datos de salud.
+	 */
+	@ExceptionHandler({ DataIntegrityViolationException.class, ConstraintViolationException.class })
+	ProblemDetail integridad(RuntimeException excepcion) {
+		log.warn("La base rechazó un cambio por una restricción ({})", excepcion.getClass().getSimpleName());
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, CHOCA_CON_LO_GUARDADO);
+	}
+
+	/** Un archivo más grande que el tope de Spring (5 MB). El único archivo que recibe la API es la foto. */
+	@ExceptionHandler(MaxUploadSizeExceededException.class)
+	ProblemDetail archivoGrande(MaxUploadSizeExceededException excepcion) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "La foto debe pesar 2 MB o menos.");
 	}
 
 	/** Errores de @Valid en el cuerpo JSON. */

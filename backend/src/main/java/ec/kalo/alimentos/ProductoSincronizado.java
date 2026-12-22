@@ -2,8 +2,9 @@ package ec.kalo.alimentos;
 
 import java.time.LocalDateTime;
 
+import ec.kalo.alimentos.internal.dto.AlimentosDtos;
 import ec.kalo.compartido.LimitesAlimento;
-import ec.kalo.compartido.Sincronizable;
+import ec.kalo.compartido.ReglasDeSincronizacion;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -14,7 +15,7 @@ import jakarta.validation.constraints.Size;
 
 /**
  * Un producto del catálogo propio tal como viaja en la sincronización. Se identifica por su código de barras y no
- * se borra. Es parte de la API pública del módulo.
+ * se borra. Es parte de la API del módulo.
  */
 public record ProductoSincronizado(
 		@NotNull(message = "Falta el código de barras.")
@@ -48,7 +49,7 @@ public record ProductoSincronizado(
 		@DecimalMax(value = LimitesAlimento.CANTIDAD_MAXIMA_ENVASE, message = AlimentosDtos.PORCION_FUERA_DE_RANGO)
 		Double porcionGramos,
 
-		@NotNull(message = Sincronizable.FALTA_MODIFICADO_EN)
+		@NotNull(message = ReglasDeSincronizacion.FALTA_MODIFICADO_EN)
 		LocalDateTime modificadoEn) {
 
 	/** Los macros que faltan ({@code null}) son desconocidos y no cuentan en la suma. */

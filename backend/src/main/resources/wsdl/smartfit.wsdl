@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Contrato SOAP de Kalo para las cargas de socios de SmartFit (escrito a mano; lo publica SimpleWsdl11Definition en
+  /ws/smartfit.wsdl y en /ws/smartfit?wsdl). Document/literal, SOAP 1.1. Cada operación exige el encabezado
+  <credencial>; los datos de cada socio viajan como texto y los valida Kalo fila por fila.
+-->
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+                  xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+                  xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                  xmlns:sf="http://kalo.ec/smartfit"
+                  targetNamespace="http://kalo.ec/smartfit">
+
+  <wsdl:types>
+    <xs:schema targetNamespace="http://kalo.ec/smartfit" elementFormDefault="qualified">
+
+      <xs:element name="credencial">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="sistema" type="xs:string"/>
+            <xs:element name="clave" type="xs:string"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+
+      <xs:complexType name="Socio">
+        <xs:sequence>
+          <xs:element name="linea" type="xs:string"/>
+          <xs:element name="cedula" type="xs:string"/>
+          <xs:element name="nombre" type="xs:string"/>
+          <xs:element name="correo" type="xs:string"/>
+          <xs:element name="fechaNacimiento" type="xs:string"/>
+          <xs:element name="sexo" type="xs:string"/>
+          <xs:element name="estaturaCm" type="xs:string"/>
+          <xs:element name="pesoKg" type="xs:string"/>
+          <xs:element name="plan" type="xs:string"/>
+          <xs:element name="sedeCodigo" type="xs:string"/>
+        </xs:sequence>
+      </xs:complexType>
+
+      <xs:complexType name="ErrorDeFila">
+        <xs:sequence>
+          <xs:element name="linea" type="xs:int"/>
+          <xs:element name="motivo" type="xs:string"/>
+        </xs:sequence>
+      </xs:complexType>
+
+      <xs:element name="enviarLoteRequest">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="cargaId" type="xs:long" minOccurs="0"/>
+            <xs:element name="numeroLote" type="xs:int"/>
+            <xs:element name="ultimo" type="xs:boolean" minOccurs="0"/>
+            <xs:element name="socios">
+              <xs:complexType>
+                <xs:sequence>
+                  <xs:element name="socio" type="sf:Socio" minOccurs="1" maxOccurs="5000"/>
+                </xs:sequence>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+
+      <xs:element name="enviarLoteResponse">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="cargaId" type="xs:long"/>
+            <xs:element name="insertadas" type="xs:int"/>
+            <xs:element name="duplicadas" type="xs:int"/>
+            <xs:element name="rechazadas" type="xs:int"/>
+            <xs:element name="errores">
+              <xs:complexType>
+                <xs:sequence>
+                  <xs:element name="error" type="sf:ErrorDeFila" minOccurs="0" maxOccurs="unbounded"/>
+                </xs:sequence>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+
+      <xs:element name="consultarCargaRequest">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="cargaId" type="xs:long"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+
+      <xs:element name="consultarCargaResponse">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="cargaId" type="xs:long"/>
+            <xs:element name="estado" type="xs:string"/>
+            <xs:element name="inicio" type="xs:string"/>
+            <xs:element name="fin" type="xs:string" minOccurs="0"/>
+            <xs:element name="total" type="xs:int"/>
+            <xs:element name="insertadas" type="xs:int"/>
+            <xs:element name="duplicadas" type="xs:int"/>
+            <xs:element name="rechazadas" type="xs:int"/>
+            <xs:element name="errores">
+              <xs:complexType>
+                <xs:sequence>
+                  <xs:element name="error" type="sf:ErrorDeFila" minOccurs="0" maxOccurs="100"/>
+                </xs:sequence>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+
+    </xs:schema>
+  </wsdl:types>
+
+  <wsdl:message name="credencial">
+    <wsdl:part name="credencial" element="sf:credencial"/>
+  </wsdl:message>
+  <wsdl:message name="enviarLoteRequest">
+    <wsdl:part name="cuerpo" element="sf:enviarLoteRequest"/>
+  </wsdl:message>
+  <wsdl:message name="enviarLoteResponse">
+    <wsdl:part name="cuerpo" element="sf:enviarLoteResponse"/>
+  </wsdl:message>
+  <wsdl:message name="consultarCargaRequest">
+    <wsdl:part name="cuerpo" element="sf:consultarCargaRequest"/>
+  </wsdl:message>
+  <wsdl:message name="consultarCargaResponse">
+    <wsdl:part name="cuerpo" element="sf:consultarCargaResponse"/>
+  </wsdl:message>
+
+  <wsdl:portType name="SmartfitPort">
+    <wsdl:operation name="enviarLote">
+      <wsdl:input message="sf:enviarLoteRequest"/>
+      <wsdl:output message="sf:enviarLoteResponse"/>
+    </wsdl:operation>
+    <wsdl:operation name="consultarCarga">
+      <wsdl:input message="sf:consultarCargaRequest"/>
+      <wsdl:output message="sf:consultarCargaResponse"/>
+    </wsdl:operation>
+  </wsdl:portType>
+
+  <wsdl:binding name="SmartfitBinding" type="sf:SmartfitPort">
+    <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="enviarLote">
+      <soap:operation soapAction=""/>
+      <wsdl:input>
+        <soap:header message="sf:credencial" part="credencial" use="literal"/>
+        <soap:body use="literal"/>
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal"/>
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="consultarCarga">
+      <soap:operation soapAction=""/>
+      <wsdl:input>
+        <soap:header message="sf:credencial" part="credencial" use="literal"/>
+        <soap:body use="literal"/>
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal"/>
+      </wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:service name="SmartfitService">
+    <wsdl:port name="SmartfitPort" binding="sf:SmartfitBinding">
+      <soap:address location="http://localhost:8080/ws"/>
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>

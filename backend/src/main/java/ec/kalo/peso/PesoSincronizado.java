@@ -4,15 +4,16 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
-import ec.kalo.compartido.Sincronizable;
+import ec.kalo.compartido.ReglasDeSincronizacion;
+import ec.kalo.peso.internal.dto.PesoDtos;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PastOrPresent;
 
-/** Un registro de peso tal como viaja en la sincronización con el iPhone. Es parte de la API pública del módulo. */
+/** Un registro de peso tal como viaja en la sincronización con el iPhone. Es parte de la API del módulo. */
 public record PesoSincronizado(
-		@NotNull(message = Sincronizable.FALTA_ID)
+		@NotNull(message = ReglasDeSincronizacion.FALTA_ID)
 		UUID id,
 
 		@NotNull(message = PesoDtos.FALTA_EL_PESO)
@@ -24,7 +25,7 @@ public record PesoSincronizado(
 		@PastOrPresent(message = PesoDtos.EN_EL_FUTURO)
 		LocalDate fecha,
 
-		@NotNull(message = Sincronizable.FALTA_MODIFICADO_EN)
+		@NotNull(message = ReglasDeSincronizacion.FALTA_MODIFICADO_EN)
 		LocalDateTime modificadoEn,
 
 		boolean borrado) {

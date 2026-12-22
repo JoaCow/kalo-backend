@@ -1,206 +1,327 @@
--- bd.sql de Kalo: crea todas las tablas desde cero y carga una semilla.
--- Uso: createdb kalo && psql -d kalo -f bd/bd.sql
--- El esquema es una copia de backend/src/main/resources/schema.sql (el backend lo vuelve a aplicar al arrancar,
--- y como todo es IF NOT EXISTS no borra nada).
+-- Kalo: creación de la base de datos y datos iniciales (PostgreSQL 18).
+-- Uso: createdb kalo && psql -v ON_ERROR_STOP=1 -d kalo -f bd.sql
+-- Todos los datos de la semilla son ficticios.
 
--- Esquema de Kalo. Se ejecuta al arrancar; IF NOT EXISTS evita borrar datos.
-
-CREATE TABLE IF NOT EXISTS comidas (
-    id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nombre              VARCHAR(100)     NOT NULL,
-    kcal_por_100_gramos DOUBLE PRECISION NOT NULL CHECK (kcal_por_100_gramos BETWEEN 0 AND 900),
-    gramos              DOUBLE PRECISION NOT NULL CHECK (gramos > 0 AND gramos <= 5000),
-    consumida_en        TIMESTAMP        NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_comidas_consumida_en ON comidas (consumida_en);
-
-CREATE TABLE IF NOT EXISTS registros_peso (
-    id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    kilos DOUBLE PRECISION NOT NULL CHECK (kilos BETWEEN 20 AND 400),
-    fecha DATE             NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS rutinas (
-    id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    nombre VARCHAR(100) NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS ejercicios (
-    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    rutina_id    BIGINT       NOT NULL REFERENCES rutinas (id),
-    nombre       VARCHAR(100) NOT NULL,
-    series       INTEGER      NOT NULL CHECK (series BETWEEN 1 AND 20),
-    repeticiones INTEGER      NOT NULL CHECK (repeticiones BETWEEN 1 AND 100)
-);
-
-CREATE INDEX IF NOT EXISTS idx_ejercicios_rutina_id ON ejercicios (rutina_id);
-
--- "ejercicio" es el nombre normalizado y no una clave foránea: borrar una rutina no borra el progreso.
--- Mide 200 porque pasar a minúsculas puede alargar el texto (p. ej. la "İ" turca ocupa dos caracteres).
-CREATE TABLE IF NOT EXISTS series_realizadas (
-    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    ejercicio    VARCHAR(200)     NOT NULL,
-    kilos        DOUBLE PRECISION NOT NULL CHECK (kilos BETWEEN 0 AND 500),
-    repeticiones INTEGER          NOT NULL CHECK (repeticiones BETWEEN 1 AND 100),
-    realizada_en TIMESTAMP        NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_series_realizadas_ejercicio ON series_realizadas (ejercicio, realizada_en);
-
-CREATE TABLE IF NOT EXISTS productos_propios (
-    codigo_barras       VARCHAR(14) PRIMARY KEY,
-    nombre              VARCHAR(100)     NOT NULL,
-    kcal_por_100_gramos DOUBLE PRECISION NOT NULL CHECK (kcal_por_100_gramos BETWEEN 0 AND 900)
-);
-
--- Agregada después: ALTER y no CREATE, porque la tabla ya existe en bases con datos. Admite nulos (dato desconocido).
-ALTER TABLE productos_propios
-    ADD COLUMN IF NOT EXISTS cantidad_envase DOUBLE PRECISION CHECK (cantidad_envase BETWEEN 0.1 AND 5000);
-
--- ===================== Sincronización con el iPhone (desde el 2026-12-11) =====================
--- Todo es ALTER ... IF NOT EXISTS: las tablas ya tienen datos reales y aquí no se borra ni se recrea nada.
-
--- Una sola secuencia para todos los tipos. Cada cambio guardado recibe el número siguiente.
-CREATE SEQUENCE IF NOT EXISTS version_sincronizacion;
-
--- Pone la versión en cada INSERT o UPDATE. Antes toma un bloqueo que dura hasta el fin de la transacción
--- (el mismo número que BloqueoDeVersiones.CLAVE): así las versiones se confirman en orden y la sincronización,
--- que también lo toma, nunca devuelve la 11 mientras la 10 sigue sin confirmar.
--- El cuerpo va entre comillas simples y no entre $$, porque Spring corta el script en cada ";" fuera de comillas.
-CREATE OR REPLACE FUNCTION kalo_asignar_version() RETURNS trigger LANGUAGE plpgsql AS '
-BEGIN
-    PERFORM pg_advisory_xact_lock(2026121101);
-    NEW.version := nextval(''version_sincronizacion'');
-    RETURN NEW;
-END';
-
-ALTER TABLE comidas ADD COLUMN IF NOT EXISTS uuid UUID NOT NULL DEFAULT gen_random_uuid();
-ALTER TABLE comidas ADD COLUMN IF NOT EXISTS modificado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP;
-ALTER TABLE comidas ADD COLUMN IF NOT EXISTS borrado BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE comidas ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion');
-CREATE UNIQUE INDEX IF NOT EXISTS ux_comidas_uuid ON comidas (uuid);
-CREATE INDEX IF NOT EXISTS idx_comidas_version ON comidas (version);
-CREATE OR REPLACE TRIGGER comidas_version BEFORE INSERT OR UPDATE ON comidas
-    FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
-
-ALTER TABLE registros_peso ADD COLUMN IF NOT EXISTS uuid UUID NOT NULL DEFAULT gen_random_uuid();
-ALTER TABLE registros_peso ADD COLUMN IF NOT EXISTS modificado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP;
-ALTER TABLE registros_peso ADD COLUMN IF NOT EXISTS borrado BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE registros_peso ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion');
-CREATE UNIQUE INDEX IF NOT EXISTS ux_registros_peso_uuid ON registros_peso (uuid);
-CREATE INDEX IF NOT EXISTS idx_registros_peso_version ON registros_peso (version);
-CREATE OR REPLACE TRIGGER registros_peso_version BEFORE INSERT OR UPDATE ON registros_peso
-    FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
-
-ALTER TABLE rutinas ADD COLUMN IF NOT EXISTS uuid UUID NOT NULL DEFAULT gen_random_uuid();
-ALTER TABLE rutinas ADD COLUMN IF NOT EXISTS modificado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP;
-ALTER TABLE rutinas ADD COLUMN IF NOT EXISTS borrado BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE rutinas ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion');
-CREATE UNIQUE INDEX IF NOT EXISTS ux_rutinas_uuid ON rutinas (uuid);
-CREATE INDEX IF NOT EXISTS idx_rutinas_version ON rutinas (version);
-CREATE OR REPLACE TRIGGER rutinas_version BEFORE INSERT OR UPDATE ON rutinas
-    FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
-
-ALTER TABLE series_realizadas ADD COLUMN IF NOT EXISTS uuid UUID NOT NULL DEFAULT gen_random_uuid();
-ALTER TABLE series_realizadas ADD COLUMN IF NOT EXISTS modificado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP;
-ALTER TABLE series_realizadas ADD COLUMN IF NOT EXISTS borrado BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE series_realizadas ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion');
-CREATE UNIQUE INDEX IF NOT EXISTS ux_series_realizadas_uuid ON series_realizadas (uuid);
-CREATE INDEX IF NOT EXISTS idx_series_realizadas_version ON series_realizadas (version);
-CREATE OR REPLACE TRIGGER series_realizadas_version BEFORE INSERT OR UPDATE ON series_realizadas
-    FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
-
--- Los ejercicios viajan dentro de su rutina: solo necesitan el identificador compartido.
-ALTER TABLE ejercicios ADD COLUMN IF NOT EXISTS uuid UUID NOT NULL DEFAULT gen_random_uuid();
-CREATE UNIQUE INDEX IF NOT EXISTS ux_ejercicios_uuid ON ejercicios (uuid);
-
--- Nombre del ejercicio tal como se escribió (la columna "ejercicio" es el nombre normalizado, para buscar).
--- Las series de antes solo tienen el normalizado, así que se copia ese.
-ALTER TABLE series_realizadas ADD COLUMN IF NOT EXISTS ejercicio_nombre VARCHAR(100);
-UPDATE series_realizadas SET ejercicio_nombre = LEFT(ejercicio, 100) WHERE ejercicio_nombre IS NULL;
-ALTER TABLE series_realizadas ALTER COLUMN ejercicio_nombre SET NOT NULL;
-
--- Los productos se identifican por código de barras y no se borran.
-ALTER TABLE productos_propios ADD COLUMN IF NOT EXISTS modificado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP;
-ALTER TABLE productos_propios ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion');
-CREATE INDEX IF NOT EXISTS idx_productos_propios_version ON productos_propios (version);
-CREATE OR REPLACE TRIGGER productos_propios_version BEFORE INSERT OR UPDATE ON productos_propios
-    FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
-
--- ===================== Macros y ajustes (desde el 2026-12-11) =====================
--- Macros en g por 100 g. Admiten nulos (desconocido); las filas que ya existían quedan en null.
--- Que la suma no pase de 100 lo valida Java, porque PostgreSQL no tiene ADD CONSTRAINT IF NOT EXISTS.
-ALTER TABLE comidas ADD COLUMN IF NOT EXISTS proteinas_por_100_gramos DOUBLE PRECISION CHECK (proteinas_por_100_gramos >= 0);
-ALTER TABLE comidas ADD COLUMN IF NOT EXISTS carbohidratos_por_100_gramos DOUBLE PRECISION CHECK (carbohidratos_por_100_gramos >= 0);
-ALTER TABLE comidas ADD COLUMN IF NOT EXISTS grasas_por_100_gramos DOUBLE PRECISION CHECK (grasas_por_100_gramos >= 0);
-ALTER TABLE productos_propios ADD COLUMN IF NOT EXISTS proteinas_por_100_gramos DOUBLE PRECISION CHECK (proteinas_por_100_gramos >= 0);
-ALTER TABLE productos_propios ADD COLUMN IF NOT EXISTS carbohidratos_por_100_gramos DOUBLE PRECISION CHECK (carbohidratos_por_100_gramos >= 0);
-ALTER TABLE productos_propios ADD COLUMN IF NOT EXISTS grasas_por_100_gramos DOUBLE PRECISION CHECK (grasas_por_100_gramos >= 0);
-
--- Un solo registro (id siempre 1). No se crea uno por defecto: si nunca llegaron ajustes, no hay fila.
-CREATE TABLE IF NOT EXISTS ajustes (
-    id               SMALLINT PRIMARY KEY CHECK (id = 1),
-    meta_kcal_diaria INTEGER   NOT NULL CHECK (meta_kcal_diaria BETWEEN 500 AND 10000),
-    modificado_en    TIMESTAMP NOT NULL,
-    version          BIGINT    NOT NULL DEFAULT nextval('version_sincronizacion')
-);
-CREATE OR REPLACE TRIGGER ajustes_version BEFORE INSERT OR UPDATE ON ajustes
-    FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
-
--- ===================== Objetivos y porción (desde el 2026-12-11) =====================
--- Todo admite nulos (no definido). Son datos de salud: no se escriben en el log.
-ALTER TABLE ajustes ADD COLUMN IF NOT EXISTS objetivo_proteinas_gramos INTEGER CHECK (objetivo_proteinas_gramos BETWEEN 0 AND 1000);
-ALTER TABLE ajustes ADD COLUMN IF NOT EXISTS objetivo_carbohidratos_gramos INTEGER CHECK (objetivo_carbohidratos_gramos BETWEEN 0 AND 1000);
-ALTER TABLE ajustes ADD COLUMN IF NOT EXISTS objetivo_grasas_gramos INTEGER CHECK (objetivo_grasas_gramos BETWEEN 0 AND 1000);
-ALTER TABLE ajustes ADD COLUMN IF NOT EXISTS estatura_cm INTEGER CHECK (estatura_cm BETWEEN 100 AND 250);
--- La edad (10 a 100 años) depende del día de hoy, así que la valida Java.
-ALTER TABLE ajustes ADD COLUMN IF NOT EXISTS fecha_nacimiento DATE;
-ALTER TABLE ajustes ADD COLUMN IF NOT EXISTS sexo VARCHAR(20) CHECK (sexo IN ('masculino', 'femenino'));
-ALTER TABLE ajustes ADD COLUMN IF NOT EXISTS nivel_actividad VARCHAR(20)
-    CHECK (nivel_actividad IN ('sedentario', 'ligero', 'moderado', 'alto', 'muyAlto'));
-ALTER TABLE ajustes ADD COLUMN IF NOT EXISTS objetivo_peso VARCHAR(20) CHECK (objetivo_peso IN ('bajar', 'mantener', 'subir'));
-
-ALTER TABLE productos_propios ADD COLUMN IF NOT EXISTS porcion_gramos DOUBLE PRECISION CHECK (porcion_gramos BETWEEN 0.1 AND 5000);
-
--- ===================== Semilla (5 registros por tabla; "ajustes" admite solo 1 por diseño) =====================
 BEGIN;
 
-INSERT INTO comidas (nombre, kcal_por_100_gramos, gramos, consumida_en, proteinas_por_100_gramos, carbohidratos_por_100_gramos, grasas_por_100_gramos) VALUES
-    ('Avena con leche',  120, 250, '2026-12-10 07:30', 4.5, 18, 3),
-    ('Arroz con pollo',  165, 350, '2026-12-10 13:00', 12, 20, 4),
-    ('Galak',            550,  20, '2026-12-10 16:00', 10, 50, 35),
-    ('Bebida energética', 21, 165, '2026-12-11 10:15', 0, 5.2, 0),
-    ('Ensalada de atún', 110, 300, '2026-12-11 19:45', 11, 4, 5.5);
+CREATE SEQUENCE version_sincronizacion;
 
-INSERT INTO registros_peso (kilos, fecha) VALUES
-    (95.2, '2026-11-13'), (94.8, '2026-11-20'), (94.5, '2026-11-27'), (94.1, '2026-12-04'), (94.0, '2026-12-11');
+CREATE TABLE usuarios (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nombre_usuario VARCHAR(30) NOT NULL,
+    password_hash VARCHAR(100),
+    rol VARCHAR(20) NOT NULL,
+    creado_en TIMESTAMP NOT NULL,
+    CONSTRAINT usuarios_nombre_usuario_key UNIQUE (nombre_usuario),
+    CONSTRAINT usuarios_rol_check CHECK ((rol IN ('ADMIN', 'USUARIO')))
+);
 
-INSERT INTO rutinas (nombre) VALUES ('Torso 1'), ('Pierna 1'), ('Torso 2'), ('Pierna 2'), ('Cuerpo completo');
+CREATE TABLE productos_propios (
+    codigo_barras VARCHAR(14) NOT NULL,
+    nombre VARCHAR(100) NOT NULL,
+    kcal_por_100_gramos DOUBLE PRECISION NOT NULL,
+    cantidad_envase DOUBLE PRECISION,
+    modificado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion'),
+    proteinas_por_100_gramos DOUBLE PRECISION,
+    carbohidratos_por_100_gramos DOUBLE PRECISION,
+    grasas_por_100_gramos DOUBLE PRECISION,
+    porcion_gramos DOUBLE PRECISION,
+    usuario_id BIGINT NOT NULL,
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    CONSTRAINT ux_productos_propios_usuario_codigo UNIQUE (usuario_id, codigo_barras),
+    CONSTRAINT productos_propios_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
+    CONSTRAINT productos_propios_cantidad_envase_check CHECK (((cantidad_envase >= 0.1) AND (cantidad_envase <= 5000))),
+    CONSTRAINT productos_propios_carbohidratos_por_100_gramos_check CHECK ((carbohidratos_por_100_gramos >= 0)),
+    CONSTRAINT productos_propios_grasas_por_100_gramos_check CHECK ((grasas_por_100_gramos >= 0)),
+    CONSTRAINT productos_propios_kcal_por_100_gramos_check CHECK (((kcal_por_100_gramos >= 0) AND (kcal_por_100_gramos <= 900))),
+    CONSTRAINT productos_propios_porcion_gramos_check CHECK (((porcion_gramos >= 0.1) AND (porcion_gramos <= 5000))),
+    CONSTRAINT productos_propios_proteinas_por_100_gramos_check CHECK ((proteinas_por_100_gramos >= 0))
+);
+CREATE INDEX idx_productos_propios_usuario_id ON productos_propios (usuario_id);
+CREATE INDEX idx_productos_propios_version ON productos_propios (version);
 
-INSERT INTO ejercicios (rutina_id, nombre, series, repeticiones)
-SELECT r.id, e.nombre, e.series, e.repeticiones
-FROM (VALUES ('Torso 1', 'Remo', 4, 10), ('Pierna 1', 'Sentadilla', 4, 8), ('Torso 2', 'Press de banca', 4, 8),
-             ('Pierna 2', 'Peso muerto', 3, 6), ('Cuerpo completo', 'Dominadas', 3, 8)) AS e(rutina, nombre, series, repeticiones)
-JOIN rutinas r ON r.nombre = e.rutina;
+CREATE TABLE comidas (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nombre VARCHAR(100) NOT NULL,
+    kcal_por_100_gramos DOUBLE PRECISION NOT NULL,
+    gramos DOUBLE PRECISION NOT NULL,
+    consumida_en TIMESTAMP NOT NULL,
+    uuid UUID NOT NULL DEFAULT gen_random_uuid(),
+    modificado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    borrado BOOLEAN NOT NULL DEFAULT false,
+    version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion'),
+    proteinas_por_100_gramos DOUBLE PRECISION,
+    carbohidratos_por_100_gramos DOUBLE PRECISION,
+    grasas_por_100_gramos DOUBLE PRECISION,
+    usuario_id BIGINT NOT NULL,
+    codigo_barras VARCHAR(14),
+    CONSTRAINT comidas_producto_fkey FOREIGN KEY (usuario_id, codigo_barras) REFERENCES productos_propios(usuario_id, codigo_barras),
+    CONSTRAINT comidas_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
+    CONSTRAINT comidas_carbohidratos_por_100_gramos_check CHECK ((carbohidratos_por_100_gramos >= 0)),
+    CONSTRAINT comidas_gramos_check CHECK (((gramos > 0) AND (gramos <= 5000))),
+    CONSTRAINT comidas_grasas_por_100_gramos_check CHECK ((grasas_por_100_gramos >= 0)),
+    CONSTRAINT comidas_kcal_por_100_gramos_check CHECK (((kcal_por_100_gramos >= 0) AND (kcal_por_100_gramos <= 900))),
+    CONSTRAINT comidas_proteinas_por_100_gramos_check CHECK ((proteinas_por_100_gramos >= 0))
+);
+CREATE INDEX idx_comidas_consumida_en ON comidas (consumida_en);
+CREATE INDEX idx_comidas_producto ON comidas (usuario_id, codigo_barras);
+CREATE INDEX idx_comidas_usuario_id ON comidas (usuario_id);
+CREATE INDEX idx_comidas_version ON comidas (version);
+CREATE UNIQUE INDEX ux_comidas_uuid ON comidas (uuid);
 
-INSERT INTO series_realizadas (ejercicio, ejercicio_nombre, kilos, repeticiones, realizada_en) VALUES
-    ('sentadilla', 'Sentadilla', 60, 8, '2026-12-08 18:00'),
-    ('sentadilla', 'Sentadilla', 60, 8, '2026-12-08 18:04'),
-    ('remo', 'Remo', 40, 10, '2026-12-09 18:00'),
-    ('press de banca', 'Press de banca', 50, 8, '2026-12-10 18:00'),
-    ('dominadas', 'Dominadas', 0, 8, '2026-12-11 18:00');
+CREATE TABLE registros_peso (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    kilos DOUBLE PRECISION NOT NULL,
+    fecha DATE NOT NULL,
+    uuid UUID NOT NULL DEFAULT gen_random_uuid(),
+    modificado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    borrado BOOLEAN NOT NULL DEFAULT false,
+    version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion'),
+    usuario_id BIGINT NOT NULL,
+    CONSTRAINT registros_peso_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
+    CONSTRAINT registros_peso_kilos_check CHECK (((kilos >= 20) AND (kilos <= 400)))
+);
+CREATE INDEX idx_registros_peso_usuario_id ON registros_peso (usuario_id);
+CREATE INDEX idx_registros_peso_version ON registros_peso (version);
+CREATE UNIQUE INDEX ux_registros_peso_uuid ON registros_peso (uuid);
 
-INSERT INTO productos_propios (codigo_barras, nombre, kcal_por_100_gramos, cantidad_envase, porcion_gramos,
-                               proteinas_por_100_gramos, carbohidratos_por_100_gramos, grasas_por_100_gramos) VALUES
-    ('7862127130502', 'Forestea',          15, 500, 250, 0, 3.5, 0),
-    ('7861001237429', 'Galak',            550,  40,  20, 10, 50, 35),
-    ('7861042500018', 'Yogur natural',     62, 200, 200, 3.5, 4.7, 3.3),
-    ('7861000100013', 'Pan integral',     250, 500,  50, 9, 41, 3.4),
-    ('7862100600012', 'Bebida energética', 21, 330, 330, 0, 5.2, 0);
+CREATE TABLE ajustes (
+    id SMALLINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    meta_kcal_diaria INTEGER NOT NULL,
+    modificado_en TIMESTAMP NOT NULL,
+    version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion'),
+    objetivo_proteinas_gramos INTEGER,
+    objetivo_carbohidratos_gramos INTEGER,
+    objetivo_grasas_gramos INTEGER,
+    estatura_cm INTEGER,
+    fecha_nacimiento DATE,
+    sexo VARCHAR(20),
+    nivel_actividad VARCHAR(20),
+    objetivo_peso VARCHAR(20),
+    usuario_id BIGINT NOT NULL,
+    CONSTRAINT ajustes_usuario_id_key UNIQUE (usuario_id),
+    CONSTRAINT ajustes_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
+    CONSTRAINT ajustes_estatura_cm_check CHECK (((estatura_cm >= 100) AND (estatura_cm <= 250))),
+    CONSTRAINT ajustes_meta_kcal_diaria_check CHECK (((meta_kcal_diaria >= 500) AND (meta_kcal_diaria <= 10000))),
+    CONSTRAINT ajustes_nivel_actividad_check CHECK ((nivel_actividad IN ('sedentario', 'ligero', 'moderado', 'alto', 'muyAlto'))),
+    CONSTRAINT ajustes_objetivo_carbohidratos_gramos_check CHECK (((objetivo_carbohidratos_gramos >= 0) AND (objetivo_carbohidratos_gramos <= 1000))),
+    CONSTRAINT ajustes_objetivo_grasas_gramos_check CHECK (((objetivo_grasas_gramos >= 0) AND (objetivo_grasas_gramos <= 1000))),
+    CONSTRAINT ajustes_objetivo_peso_check CHECK ((objetivo_peso IN ('bajar', 'mantener', 'subir'))),
+    CONSTRAINT ajustes_objetivo_proteinas_gramos_check CHECK (((objetivo_proteinas_gramos >= 0) AND (objetivo_proteinas_gramos <= 1000))),
+    CONSTRAINT ajustes_sexo_check CHECK ((sexo IN ('masculino', 'femenino')))
+);
 
-INSERT INTO ajustes (id, meta_kcal_diaria, modificado_en, objetivo_proteinas_gramos, objetivo_carbohidratos_gramos,
-                     objetivo_grasas_gramos, nivel_actividad, objetivo_peso) VALUES
-    (1, 2100, '2026-12-11 18:50', 150, 230, 65, 'moderado', 'bajar');
+CREATE TABLE rutinas (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nombre VARCHAR(100) NOT NULL,
+    uuid UUID NOT NULL DEFAULT gen_random_uuid(),
+    modificado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    borrado BOOLEAN NOT NULL DEFAULT false,
+    version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion'),
+    usuario_id BIGINT NOT NULL,
+    CONSTRAINT rutinas_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES usuarios(id)
+);
+CREATE INDEX idx_rutinas_usuario_id ON rutinas (usuario_id);
+CREATE INDEX idx_rutinas_version ON rutinas (version);
+CREATE UNIQUE INDEX ux_rutinas_uuid ON rutinas (uuid);
+
+CREATE TABLE ejercicios_catalogo (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    usuario_id BIGINT NOT NULL,
+    nombre VARCHAR(100) NOT NULL,
+    nombre_normalizado VARCHAR(200) NOT NULL,
+    CONSTRAINT ejercicios_catalogo_usuario_id_nombre_normalizado_key UNIQUE (usuario_id, nombre_normalizado),
+    CONSTRAINT ejercicios_catalogo_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES usuarios(id)
+);
+
+CREATE TABLE musculos (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    codigo VARCHAR(30) NOT NULL,
+    nombre VARCHAR(50) NOT NULL,
+    vista VARCHAR(10) NOT NULL,
+    CONSTRAINT musculos_codigo_key UNIQUE (codigo),
+    CONSTRAINT musculos_vista_check CHECK ((vista IN ('frente', 'espalda')))
+);
+
+CREATE TABLE ejercicio_musculos (
+    catalogo_id BIGINT NOT NULL,
+    musculo_id BIGINT NOT NULL,
+    rol VARCHAR(12) NOT NULL,
+    CONSTRAINT ejercicio_musculos_pkey PRIMARY KEY (catalogo_id, musculo_id),
+    CONSTRAINT ejercicio_musculos_catalogo_id_fkey FOREIGN KEY (catalogo_id) REFERENCES ejercicios_catalogo(id),
+    CONSTRAINT ejercicio_musculos_musculo_id_fkey FOREIGN KEY (musculo_id) REFERENCES musculos(id),
+    CONSTRAINT ejercicio_musculos_rol_check CHECK ((rol IN ('principal', 'secundario')))
+);
+CREATE INDEX idx_ejercicio_musculos_musculo_id ON ejercicio_musculos (musculo_id);
+
+CREATE TABLE ejercicios (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    rutina_id BIGINT NOT NULL,
+    series INTEGER NOT NULL,
+    repeticiones INTEGER NOT NULL,
+    uuid UUID NOT NULL DEFAULT gen_random_uuid(),
+    catalogo_id BIGINT NOT NULL,
+    CONSTRAINT ejercicios_catalogo_id_fkey FOREIGN KEY (catalogo_id) REFERENCES ejercicios_catalogo(id),
+    CONSTRAINT ejercicios_rutina_id_fkey FOREIGN KEY (rutina_id) REFERENCES rutinas(id),
+    CONSTRAINT ejercicios_repeticiones_check CHECK (((repeticiones >= 1) AND (repeticiones <= 100))),
+    CONSTRAINT ejercicios_series_check CHECK (((series >= 1) AND (series <= 20)))
+);
+CREATE INDEX idx_ejercicios_catalogo_id ON ejercicios (catalogo_id);
+CREATE INDEX idx_ejercicios_rutina_id ON ejercicios (rutina_id);
+CREATE UNIQUE INDEX ux_ejercicios_uuid ON ejercicios (uuid);
+
+CREATE TABLE series_realizadas (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    kilos DOUBLE PRECISION NOT NULL,
+    repeticiones INTEGER NOT NULL,
+    realizada_en TIMESTAMP NOT NULL,
+    uuid UUID NOT NULL DEFAULT gen_random_uuid(),
+    modificado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    borrado BOOLEAN NOT NULL DEFAULT false,
+    version BIGINT NOT NULL DEFAULT nextval('version_sincronizacion'),
+    usuario_id BIGINT NOT NULL,
+    catalogo_id BIGINT NOT NULL,
+    CONSTRAINT series_realizadas_catalogo_id_fkey FOREIGN KEY (catalogo_id) REFERENCES ejercicios_catalogo(id),
+    CONSTRAINT series_realizadas_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
+    CONSTRAINT series_realizadas_kilos_check CHECK (((kilos >= 0) AND (kilos <= 500))),
+    CONSTRAINT series_realizadas_repeticiones_check CHECK (((repeticiones >= 1) AND (repeticiones <= 100)))
+);
+CREATE INDEX idx_series_realizadas_catalogo_id ON series_realizadas (catalogo_id, realizada_en);
+CREATE INDEX idx_series_realizadas_usuario_id ON series_realizadas (usuario_id);
+CREATE INDEX idx_series_realizadas_version ON series_realizadas (version);
+CREATE UNIQUE INDEX ux_series_realizadas_uuid ON series_realizadas (uuid);
+
+CREATE TABLE sedes (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    codigo VARCHAR(20) NOT NULL,
+    nombre VARCHAR(100) NOT NULL,
+    ciudad VARCHAR(60) NOT NULL,
+    CONSTRAINT sedes_codigo_key UNIQUE (codigo)
+);
+
+CREATE TABLE cargas (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    sistema_origen VARCHAR(30) NOT NULL,
+    enviado_por VARCHAR(60) NOT NULL,
+    inicio TIMESTAMP NOT NULL,
+    fin TIMESTAMP,
+    estado VARCHAR(10) NOT NULL,
+    total INTEGER NOT NULL DEFAULT 0,
+    insertadas INTEGER NOT NULL DEFAULT 0,
+    duplicadas INTEGER NOT NULL DEFAULT 0,
+    rechazadas INTEGER NOT NULL DEFAULT 0,
+    CONSTRAINT cargas_duplicadas_check CHECK ((duplicadas >= 0)),
+    CONSTRAINT cargas_estado_check CHECK ((estado IN ('en_curso', 'terminada'))),
+    CONSTRAINT cargas_insertadas_check CHECK ((insertadas >= 0)),
+    CONSTRAINT cargas_rechazadas_check CHECK ((rechazadas >= 0)),
+    CONSTRAINT cargas_total_check CHECK ((total >= 0))
+);
+
+CREATE TABLE socios (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cedula VARCHAR(10) NOT NULL,
+    nombre VARCHAR(100) NOT NULL,
+    correo VARCHAR(120) NOT NULL,
+    fecha_nacimiento DATE NOT NULL,
+    sexo VARCHAR(10) NOT NULL,
+    estatura_cm INTEGER NOT NULL,
+    peso_kg NUMERIC(5,2) NOT NULL,
+    plan VARCHAR(10) NOT NULL,
+    sede_id BIGINT NOT NULL,
+    carga_id BIGINT NOT NULL,
+    creado_en TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    CONSTRAINT socios_cedula_key UNIQUE (cedula),
+    CONSTRAINT socios_correo_key UNIQUE (correo),
+    CONSTRAINT socios_carga_id_fkey FOREIGN KEY (carga_id) REFERENCES cargas(id),
+    CONSTRAINT socios_sede_id_fkey FOREIGN KEY (sede_id) REFERENCES sedes(id),
+    CONSTRAINT socios_estatura_cm_check CHECK (((estatura_cm >= 100) AND (estatura_cm <= 250))),
+    CONSTRAINT socios_peso_kg_check CHECK (((peso_kg >= 20) AND (peso_kg <= 400))),
+    CONSTRAINT socios_plan_check CHECK ((plan IN ('smart', 'black'))),
+    CONSTRAINT socios_sexo_check CHECK ((sexo IN ('masculino', 'femenino')))
+);
+CREATE INDEX idx_socios_carga_id ON socios (carga_id);
+CREATE INDEX idx_socios_nombre ON socios (lower((nombre)::text) text_pattern_ops, id);
+CREATE INDEX idx_socios_sede_id ON socios (sede_id);
+
+CREATE TABLE carga_errores (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    carga_id BIGINT NOT NULL,
+    linea INTEGER NOT NULL,
+    motivo VARCHAR(200) NOT NULL,
+    CONSTRAINT carga_errores_carga_id_fkey FOREIGN KEY (carga_id) REFERENCES cargas(id)
+);
+CREATE INDEX idx_carga_errores_carga ON carga_errores (carga_id, linea);
+
+-- Numera cada cambio para la sincronización con el iPhone.
+CREATE OR REPLACE FUNCTION kalo_asignar_version()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+BEGIN
+    PERFORM pg_advisory_xact_lock(2026121101);
+    NEW.version := nextval('version_sincronizacion');
+    RETURN NEW;
+END$function$;
+
+CREATE TRIGGER ajustes_version BEFORE INSERT OR UPDATE ON ajustes FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
+CREATE TRIGGER comidas_version BEFORE INSERT OR UPDATE ON comidas FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
+CREATE TRIGGER productos_propios_version BEFORE INSERT OR UPDATE ON productos_propios FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
+CREATE TRIGGER registros_peso_version BEFORE INSERT OR UPDATE ON registros_peso FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
+CREATE TRIGGER rutinas_version BEFORE INSERT OR UPDATE ON rutinas FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
+CREATE TRIGGER series_realizadas_version BEFORE INSERT OR UPDATE ON series_realizadas FOR EACH ROW EXECUTE FUNCTION kalo_asignar_version();
+
+-- ===================== Datos iniciales =====================
+-- Sin contraseñas: el primer administrador recibe la suya de KALO_ADMIN_CLAVE al arrancar el backend.
+INSERT INTO usuarios (nombre_usuario, rol, creado_en) VALUES
+    ('principal', 'ADMIN', LOCALTIMESTAMP), ('ana.torres', 'USUARIO', LOCALTIMESTAMP),
+    ('luis.mora', 'USUARIO', LOCALTIMESTAMP), ('sofia.vera', 'USUARIO', LOCALTIMESTAMP),
+    ('diego.leon', 'USUARIO', LOCALTIMESTAMP);
+INSERT INTO productos_propios (usuario_id, codigo_barras, nombre, kcal_por_100_gramos, cantidad_envase) VALUES
+    (1, '7860000000011', 'Yogur natural', 63, 200), (1, '7860000000028', 'Avena en hojuelas', 380, 500),
+    (1, '7860000000035', 'Leche entera', 62, 1000), (1, '7860000000042', 'Pan integral', 247, 450),
+    (1, '7860000000059', 'Atún en agua', 116, 170);
+INSERT INTO comidas (usuario_id, codigo_barras, nombre, kcal_por_100_gramos, gramos, consumida_en) VALUES
+    (1, '7860000000011', 'Yogur natural', 63, 200, '2026-12-21 07:30'), (1, NULL, 'Arroz con pollo', 155, 420, '2026-12-21 13:00'),
+    (1, NULL, 'Locro de papa', 85, 350, '2026-12-21 19:30'), (1, '7860000000042', 'Pan integral', 247, 60, '2026-12-22 07:15'),
+    (1, NULL, 'Guineo', 89, 120, '2026-12-22 10:00');
+INSERT INTO registros_peso (usuario_id, kilos, fecha) VALUES
+    (1, 74.6, '2026-11-24'), (1, 74.1, '2026-12-01'), (1, 73.7, '2026-12-08'), (1, 73.2, '2026-12-15'), (1, 72.9, '2026-12-22');
+INSERT INTO ajustes (usuario_id, meta_kcal_diaria, modificado_en)
+    SELECT id, 1900 + id * 50, LOCALTIMESTAMP FROM usuarios;
+INSERT INTO rutinas (usuario_id, nombre) VALUES
+    (1, 'Pecho y tríceps'), (1, 'Pierna completa'), (1, 'Espalda y bíceps'), (1, 'Hombros'), (1, 'Abdomen');
+INSERT INTO ejercicios_catalogo (usuario_id, nombre, nombre_normalizado) VALUES
+    (1, 'Press de banca', 'press de banca'), (1, 'Sentadilla', 'sentadilla'), (1, 'Dominadas', 'dominadas'),
+    (1, 'Press militar', 'press militar'), (1, 'Plancha', 'plancha');
+INSERT INTO musculos (codigo, nombre, vista) VALUES
+    ('pecho', 'Pecho', 'frente'), ('dorsales', 'Dorsales', 'espalda'), ('trapecio', 'Trapecio', 'espalda'),
+    ('hombros', 'Hombros', 'frente'), ('biceps', 'Bíceps', 'frente'), ('triceps', 'Tríceps', 'espalda'),
+    ('antebrazos', 'Antebrazos', 'frente'), ('abdomen', 'Abdomen', 'frente'), ('oblicuos', 'Oblicuos', 'frente'),
+    ('lumbares', 'Lumbares', 'espalda'), ('gluteos', 'Glúteos', 'espalda'), ('cuadriceps', 'Cuádriceps', 'frente'),
+    ('isquiotibiales', 'Isquiotibiales', 'espalda'), ('aductores', 'Aductores', 'frente'), ('pantorrillas', 'Pantorrillas', 'espalda');
+INSERT INTO ejercicio_musculos (catalogo_id, musculo_id, rol)
+    SELECT c.id, m.id, 'principal' FROM (VALUES ('press de banca', 'pecho'), ('sentadilla', 'cuadriceps'),
+        ('dominadas', 'dorsales'), ('press militar', 'hombros'), ('plancha', 'abdomen')) v (ejercicio, musculo)
+    JOIN ejercicios_catalogo c ON c.nombre_normalizado = v.ejercicio JOIN musculos m ON m.codigo = v.musculo;
+INSERT INTO ejercicios (rutina_id, catalogo_id, series, repeticiones) VALUES
+    (1, 1, 4, 8), (2, 2, 4, 10), (3, 3, 3, 8), (4, 4, 3, 10), (5, 5, 3, 30);
+INSERT INTO series_realizadas (usuario_id, catalogo_id, kilos, repeticiones, realizada_en) VALUES
+    (1, 1, 60, 8, '2026-12-21 18:00'), (1, 1, 60, 8, '2026-12-21 18:03'), (1, 2, 80, 10, '2026-12-20 18:00'),
+    (1, 3, 0, 8, '2026-12-19 18:00'), (1, 4, 35, 10, '2026-12-18 18:00');
+INSERT INTO sedes (codigo, nombre, ciudad) VALUES
+    ('UIO-NORTE', 'Sede Quito Norte', 'Quito'), ('UIO-SUR', 'Sede Quito Sur', 'Quito'),
+    ('GYE-CENTRO', 'Sede Guayaquil Centro', 'Guayaquil'), ('CUE-CENTRO', 'Sede Cuenca Centro', 'Cuenca'),
+    ('AMB-CENTRO', 'Sede Ambato Centro', 'Ambato');
+INSERT INTO cargas (sistema_origen, enviado_por, inicio, fin, estado, total, insertadas, rechazadas)
+    SELECT 'smartfit', 'smartfit', LOCALTIMESTAMP, LOCALTIMESTAMP, 'terminada', 2, 1, 1 FROM generate_series(1, 5);
+INSERT INTO socios (cedula, nombre, correo, fecha_nacimiento, sexo, estatura_cm, peso_kg, plan, sede_id, carga_id) VALUES
+    ('1710034065', 'Ana Torres Vera', 'ana@example.com', '2000-01-15', 'femenino', 165, 60.00, 'smart', 1, 1),
+    ('1710034073', 'Luis Mora León', 'luis@example.com', '1998-05-20', 'masculino', 175, 78.50, 'black', 2, 2),
+    ('1710034081', 'Sofía Vera Ortiz', 'sofia@example.com', '1995-09-02', 'femenino', 160, 55.20, 'smart', 3, 3),
+    ('1710034099', 'Diego León Mora', 'diego@example.com', '1990-11-30', 'masculino', 180, 85.00, 'black', 4, 4),
+    ('1710034107', 'Camila Ortiz Andrade', 'camila@example.com', '2003-03-08', 'femenino', 168, 62.30, 'smart', 5, 5);
+INSERT INTO carga_errores (carga_id, linea, motivo)
+    SELECT id, 2, 'Cédula inválida.' FROM cargas;
 
 COMMIT;

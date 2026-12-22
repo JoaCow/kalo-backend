@@ -21,11 +21,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import com.jayway.jsonpath.JsonPath;
+import ec.kalo.ConTokenDelUsuarioPrincipal;
+import ec.kalo.TokensDePrueba;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,8 +40,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Prueba la sincronización completa contra PostgreSQL, porque las versiones y el bloqueo los pone la base. Usa una
  * base aparte, {@code kalo_tests}, que se vacía antes de cada test; si no existe, estos tests se omiten.
  */
-@SpringBootTest(properties = "spring.datasource.url=" + SincronizacionTests.URL_BASE_DE_PRUEBAS)
+@SpringBootTest(properties = { "spring.datasource.url=" + SincronizacionTests.URL_BASE_DE_PRUEBAS,
+		"KALO_JWT_SECRETO=" + TokensDePrueba.SECRETO })
 @AutoConfigureMockMvc
+@Import(ConTokenDelUsuarioPrincipal.class)
 class SincronizacionTests {
 
 	static final String URL_BASE_DE_PRUEBAS = "jdbc:postgresql://localhost:5432/kalo_tests";
@@ -65,7 +70,9 @@ class SincronizacionTests {
 
 	@BeforeEach
 	void vaciarLaBase() {
-		jdbc.execute("TRUNCATE comidas, registros_peso, ejercicios, rutinas, series_realizadas, productos_propios, ajustes");
+		jdbc.execute("TRUNCATE comidas, registros_peso, ejercicios, rutinas, series_realizadas, productos_propios, ajustes, "
+				+ "ejercicio_musculos, ejercicios_catalogo");
+		jdbc.execute("DELETE FROM usuarios WHERE id <> 1");
 	}
 
 	@Test
@@ -215,8 +222,8 @@ class SincronizacionTests {
 		var insertada = new CountDownLatch(1);
 		// Otra transacción inserta una comida y tarda en confirmar.
 		CompletableFuture<Void> lenta = CompletableFuture.runAsync(() -> transaccion.executeWithoutResult(estado -> {
-			jdbc.update("INSERT INTO comidas (nombre, kcal_por_100_gramos, gramos, consumida_en) "
-					+ "VALUES ('Lenta', 100, 100, LOCALTIMESTAMP - INTERVAL '1 hour')");
+			jdbc.update("INSERT INTO comidas (usuario_id, nombre, kcal_por_100_gramos, gramos, consumida_en) "
+					+ "VALUES (1, 'Lenta', 100, 100, LOCALTIMESTAMP - INTERVAL '1 hour')");
 			insertada.countDown();
 			esperar(800);
 		}));
@@ -365,6 +372,186 @@ class SincronizacionTests {
 					+ "productos[1]: La porción debe estar entre 0,1 y 5000 (g o ml)."));
 	}
 
+	@Test
+	void unaComidaPuedeVenirDeUnProductoDelCatalogo() throws Exception {
+		String deUnProducto = UUID.randomUUID().toString();
+		// El producto llega en la misma petición que la comida: se guarda antes.
+		sincronizar(0, "{\"comidas\": [" + conProducto(comida(deUnProducto, "Agua", hace(30), hace(20), false),
+				"7862127130502") + ", " + comida(UUID.randomUUID().toString(), "A mano", hace(30), hace(20), false)
+				+ "], \"productos\": [" + producto("Agua", hace(20)) + "]}")
+			.andExpect(status().isOk());
+
+		String todo = cuerpo(sincronizar(0, "{}"));
+		assertThat(JsonPath.<java.util.List<String>>read(todo, "$.cambios.comidas[?(@.nombre == 'Agua')].codigoBarras"))
+			.containsExactly("7862127130502");
+		assertThat(JsonPath.<java.util.List<Object>>read(todo, "$.cambios.comidas[?(@.nombre == 'A mano')].codigoBarras"))
+			.containsExactly((Object) null);
+
+		// Por la ruta anterior, con un producto que ya está en el catálogo.
+		mvc.perform(post("/api/v1/comidas").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"nombre\": \"Agua\", \"kcalPor100Gramos\": 0, \"gramos\": 500, \"codigoBarras\": \"7862127130502\"}"))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.codigoBarras").value("7862127130502"));
+	}
+
+	@Test
+	void unProductoQueNoExisteRechazaTodo() throws Exception {
+		sincronizar(0, "{\"comidas\": [" + comida(UUID.randomUUID().toString(), "Bien", hace(30), hace(20), false) + ", "
+				+ conProducto(comida(UUID.randomUUID().toString(), "Mal", hace(30), hace(20), false), "7861234567890")
+				+ "], \"pesos\": [{\"id\": \"" + UUID.randomUUID() + "\", \"kilos\": 70, \"fecha\": \"2026-12-01\", "
+				+ "\"modificadoEn\": \"" + hace(1) + "\", \"borrado\": false}]}")
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.detail").value("comidas[1]: El producto 7861234567890 no existe."));
+		sincronizar(0, "{}")
+			.andExpect(jsonPath("$.cambios.comidas", empty()))
+			.andExpect(jsonPath("$.cambios.pesos", empty()));
+
+		mvc.perform(post("/api/v1/comidas").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"nombre\": \"Mal\", \"kcalPor100Gramos\": 1, \"gramos\": 1, \"codigoBarras\": \"7861234567890\"}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.detail").value("El producto 7861234567890 no existe."));
+		resumenDeHoy().andExpect(jsonPath("$.comidas", empty()));
+	}
+
+	@Test
+	void laRutinaYLasSeriesCompartenElCatalogo() throws Exception {
+		String rutina = UUID.randomUUID().toString();
+		sincronizar(0, "{\"rutinas\": [" + rutina(rutina, hace(20), ejercicio(UUID.randomUUID().toString(), "Sentadilla"))
+				+ "], \"series\": [" + serie("  SENTADILLA ", 60, hace(25)) + ", " + serie("Dominadas", 0, hace(25)) + "]}")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.cambios.series[*].ejercicio")
+				.value(org.hamcrest.Matchers.containsInAnyOrder("Sentadilla", "Dominadas")));
+
+		assertThat(jdbc.queryForList("SELECT nombre FROM ejercicios_catalogo ORDER BY nombre", String.class))
+			.containsExactly("Dominadas", "Sentadilla");
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM series_realizadas s JOIN ejercicios e ON e.catalogo_id = "
+				+ "s.catalogo_id", Integer.class)).isEqualTo(1);
+		assertThat(jdbc.queryForList("SELECT DISTINCT usuario_id FROM ejercicios_catalogo", Long.class)).containsExactly(1L);
+
+		// Si en la rutina cambia solo la forma de escribirlo, el catálogo la toma y la rutina vuelve igual.
+		sincronizar(0, "{\"rutinas\": [" + rutina(rutina, hace(10), ejercicio(UUID.randomUUID().toString(), "SENTADILLA"))
+				+ "]}")
+			.andExpect(jsonPath("$.cambios.rutinas[0].ejercicios[0].nombre").value("SENTADILLA"));
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ejercicios_catalogo", Integer.class)).isEqualTo(2);
+	}
+
+	@Test
+	void elProgresoSigueDespuesDeBorrarLaRutina() throws Exception {
+		long viejo = crearRutinaPorLaRutaAnterior("Piernas", "Sentadilla");
+		mvc.perform(post("/api/v1/ejercicios/{id}/series", viejo).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"kilos\": 60, \"repeticiones\": 10}"))
+			.andExpect(status().isCreated());
+		long rutinaVieja = ((Number) JsonPath.read(cuerpo(mvc.perform(get("/api/v1/rutinas"))), "$[0].id")).longValue();
+		mvc.perform(delete("/api/v1/rutinas/{id}", rutinaVieja)).andExpect(status().isNoContent());
+		mvc.perform(get("/api/v1/ejercicios/{id}/progreso", viejo)).andExpect(status().isNotFound());
+
+		long nuevo = crearRutinaPorLaRutaAnterior("Piernas 2", "  sentadilla ");
+		mvc.perform(get("/api/v1/ejercicios/{id}/progreso", nuevo))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.historial[0].series[0].kilos").value(60.0));
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ejercicios_catalogo", Integer.class)).isEqualTo(1);
+	}
+
+	@Test
+	void losMusculosSonDelCatalogoYLosCompartenLasRutinas() throws Exception {
+		String piernas = UUID.randomUUID().toString();
+		String sentadilla = UUID.randomUUID().toString();
+		sincronizar(0, "{\"rutinas\": [" + rutina(piernas, hace(30), conMusculos(ejercicio(sentadilla, "Sentadilla"),
+				"[{\"musculo\": \"isquiotibiales\", \"rol\": \"secundario\"}, {\"musculo\": \"cuadriceps\", "
+						+ "\"rol\": \"principal\"}, {\"musculo\": \"gluteos\", \"rol\": \"principal\"}]")) + "]}")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.cambios.rutinas[0].ejercicios[0].musculos[*].musculo")
+				.value(org.hamcrest.Matchers.contains("cuadriceps", "gluteos", "isquiotibiales")));
+
+		// Otra rutina con "sentadilla", de una app anterior que no manda músculos: tiene los mismos.
+		String otra = UUID.randomUUID().toString();
+		String todo = cuerpo(sincronizar(0, "{\"rutinas\": [" + rutina(otra, hace(25), ejercicio(UUID.randomUUID().toString(),
+				"sentadilla")) + "]}"));
+		assertThat(JsonPath.<java.util.List<String>>read(todo, "$.cambios.rutinas[?(@.id == '" + otra + "')].ejercicios[0]"
+				+ ".musculos[*].musculo")).containsExactly("cuadriceps", "gluteos", "isquiotibiales");
+		mvc.perform(get("/api/v1/rutinas"))
+			.andExpect(jsonPath("$[0].ejercicios[0].musculos[0].musculo").value("cuadriceps"))
+			.andExpect(jsonPath("$[1].ejercicios[0].musculos[0].rol").value("principal"));
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ejercicio_musculos", Integer.class)).isEqualTo(3);
+
+		// Sin "musculos" no se tocan; con una lista vacía se quitan; una rutina más vieja no los cambia.
+		sincronizar(0, "{\"rutinas\": [" + rutina(piernas, hace(20), ejercicio(sentadilla, "Sentadilla")) + "]}");
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ejercicio_musculos", Integer.class)).isEqualTo(3);
+		sincronizar(0, "{\"rutinas\": [" + rutina(piernas, hace(40), conMusculos(ejercicio(sentadilla, "Sentadilla"), "[]"))
+				+ "]}");
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ejercicio_musculos", Integer.class)).isEqualTo(3);
+		sincronizar(0, "{\"rutinas\": [" + rutina(piernas, hace(10), conMusculos(ejercicio(sentadilla, "Sentadilla"), "[]"))
+				+ "]}")
+			.andExpect(jsonPath("$.cambios.rutinas[?(@.id == '" + piernas + "')].ejercicios[0].musculos[*]", empty()));
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ejercicio_musculos", Integer.class)).isZero();
+	}
+
+	@Test
+	void unosMusculosInvalidosRechazanTodo() throws Exception {
+		String cuatroPrincipales = "[" + String.join(", ", java.util.stream.Stream.of("pecho", "hombros", "triceps", "abdomen")
+			.map(codigo -> "{\"musculo\": \"" + codigo + "\", \"rol\": \"principal\"}").toList()) + "]";
+		String nueve = "[" + String.join(", ", java.util.stream.Stream.of("pecho", "hombros", "triceps", "abdomen", "oblicuos",
+				"lumbares", "gluteos", "biceps", "dorsales").map(codigo -> "{\"musculo\": \"" + codigo
+						+ "\", \"rol\": \"secundario\"}").toList()) + "]";
+		sincronizar(0, "{\"rutinas\": [" + rutina(UUID.randomUUID().toString(), hace(5),
+				conMusculos(ejercicio(UUID.randomUUID().toString(), "Uno"), "[{\"musculo\": \"cuello\", \"rol\": \"principal\"}]"),
+				conMusculos(ejercicio(UUID.randomUUID().toString(), "Dos"), "[{\"musculo\": \"pecho\", \"rol\": \"principal\"}, "
+						+ "{\"musculo\": \"pecho\", \"rol\": \"secundario\"}]"),
+				conMusculos(ejercicio(UUID.randomUUID().toString(), "Tres"), cuatroPrincipales),
+				conMusculos(ejercicio(UUID.randomUUID().toString(), "Cuatro"), nueve),
+				conMusculos(ejercicio(UUID.randomUUID().toString(), "Cinco"), "[{\"musculo\": \"pecho\", \"rol\": \"mucho\"}]"))
+				+ "]}")
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.detail", containsString("rutinas[0].ejercicios[0]: El músculo «cuello» no existe.")))
+			.andExpect(jsonPath("$.detail", containsString("rutinas[0].ejercicios[1]: Un ejercicio no puede repetir un músculo.")))
+			.andExpect(jsonPath("$.detail", containsString(
+					"rutinas[0].ejercicios[2]: Un ejercicio puede tener como máximo 3 músculos principales.")))
+			.andExpect(jsonPath("$.detail", containsString("rutinas[0].ejercicios[3]: Un ejercicio puede tener como máximo 8 músculos.")))
+			.andExpect(jsonPath("$.detail", containsString(
+					"rutinas[0].ejercicios[4]: El rol de un músculo debe ser principal o secundario.")));
+
+		sincronizar(0, "{}").andExpect(jsonPath("$.cambios.rutinas", empty()));
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ejercicios_catalogo", Integer.class)).isZero();
+	}
+
+	@Test
+	void listaLosMusculosPorNombre() throws Exception {
+		mvc.perform(get("/api/v1/musculos"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$", hasSize(15)))
+			.andExpect(jsonPath("$[0].codigo").value("abdomen"))
+			.andExpect(jsonPath("$[*].nombre").value(org.hamcrest.Matchers.contains("Abdomen", "Aductores", "Antebrazos",
+					"Bíceps", "Cuádriceps", "Dorsales", "Glúteos", "Hombros", "Isquiotibiales", "Lumbares", "Oblicuos",
+					"Pantorrillas", "Pecho", "Trapecio", "Tríceps")))
+			.andExpect(jsonPath("$[?(@.codigo == 'gluteos')].vista").value(org.hamcrest.Matchers.contains("espalda")));
+	}
+
+	@Test
+	void losAjustesTambienSeLeenYGuardanFueraDeLaSincronizacion() throws Exception {
+		mvc.perform(get("/api/v1/ajustes"))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.detail").value("Todavía no hay ajustes guardados."));
+
+		mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/ajustes")
+				.contentType(MediaType.APPLICATION_JSON).content(ajustes(2100, hace(20))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.metaKcalDiaria").value(2100))
+			.andExpect(jsonPath("$.sexo").value(org.hamcrest.Matchers.nullValue()));
+		mvc.perform(get("/api/v1/ajustes")).andExpect(jsonPath("$.metaKcalDiaria").value(2100));
+		sincronizar(0, "{}").andExpect(jsonPath("$.cambios.ajustes[0].metaKcalDiaria").value(2100));
+
+		// Misma regla que la sincronización: uno más viejo no gana y se devuelve el que quedó.
+		mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/ajustes")
+				.contentType(MediaType.APPLICATION_JSON).content(ajustes(1800, hace(30))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.metaKcalDiaria").value(2100));
+		mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/v1/ajustes")
+				.contentType(MediaType.APPLICATION_JSON).content(ajustes(499, hace(1))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.detail").value("La meta de kcal diaria debe estar entre 500 y 10000."));
+		assertThat(jdbc.queryForObject("SELECT count(*) FROM ajustes", Integer.class)).isEqualTo(1);
+	}
+
 	// ---------- ayudas ----------
 
 	private ResultActions sincronizar(long desde, String cambios) throws Exception {
@@ -419,6 +606,10 @@ class SincronizacionTests {
 				+ valores[2] + ", \"gramos\"");
 	}
 
+	private static String conProducto(String comida, String codigoBarras) {
+		return comida.replace("\"kcalPor100Gramos\"", "\"codigoBarras\": \"" + codigoBarras + "\", \"kcalPor100Gramos\"");
+	}
+
 	private static String ajustes(int metaKcalDiaria, String modificadoEn) {
 		return "{\"metaKcalDiaria\": " + metaKcalDiaria + ", \"modificadoEn\": \"" + modificadoEn + "\"}";
 	}
@@ -439,6 +630,11 @@ class SincronizacionTests {
 
 	private static String ejercicio(String id, String nombre) {
 		return "{\"id\": \"" + id + "\", \"nombre\": \"" + nombre + "\", \"series\": 1, \"repeticiones\": 10}";
+	}
+
+	/** Agrega "musculos" (un arreglo JSON) a un ejercicio armado con {@link #ejercicio}. */
+	private static String conMusculos(String ejercicio, String musculos) {
+		return ejercicio.substring(0, ejercicio.length() - 1) + ", \"musculos\": " + musculos + "}";
 	}
 
 	private static String serie(String ejercicio, double kilos, String realizadaEn) {

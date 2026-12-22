@@ -13,6 +13,10 @@ public final class LimitesAlimento {
 	public static final String CANTIDAD_MINIMA_ENVASE = "0.1";
 	public static final String CANTIDAD_MAXIMA_ENVASE = "5000";
 
+	/** Códigos EAN-8 a EAN-14. Lo usan el catálogo propio y las comidas que vienen de un producto. */
+	public static final String PATRON_CODIGO_BARRAS = "\\d{8,14}";
+	public static final String CODIGO_INVALIDO = "El código de barras debe tener entre 8 y 14 dígitos.";
+
 	/** Proteínas, carbohidratos y grasas se miden en g por 100 g: juntos no pueden pasar de 100. */
 	public static final double MACROS_MAXIMOS_POR_100_GRAMOS = 100;
 	public static final String PROTEINAS_NEGATIVAS = "Las proteínas por 100 g no pueden ser negativas.";

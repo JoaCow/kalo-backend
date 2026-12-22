@@ -5,7 +5,7 @@
 | | |
 | --- | --- |
 | Herramienta | **Claude Code** (pestaña Code de la app de escritorio de Claude, de Anthropic) |
-| Modelo | **Claude Opus 5.5** (`claude-opus-5-5`) |
+| Modelo | **Claude Opus 5.5** (`claude-opus-5-5`) y, en la entrega final, **Claude Opus 5.6** (`claude-opus-5-6`) |
 | Período | Diciembre de 2026 |
 | Forma de trabajo | Una sesión "orquestadora" reparte el trabajo entre una sesión de Backend y otra de Frontend, y revisa el código de las dos antes de instalarlo |
 
@@ -42,7 +42,7 @@
 - Conectar el iPhone por Wi-Fi con una clave, y que la app funcione sin conexión (para usarla en el gimnasio).
 - Basar los objetivos en fuentes científicas y rechazar un reparto de macros inventado.
 - Registrar la comida sin pedir gramos, porque la mayoría de personas no sabe cuánto pesa lo que come.
-- Posponer el login (JWT) para priorizar la IA de reconocimiento de comida.
+- Priorizar la IA de reconocimiento de comida y dejar para después el login (JWT), que ya está terminado.
 
 ## 5. Errores de la IA que se detectaron y corrigieron
 

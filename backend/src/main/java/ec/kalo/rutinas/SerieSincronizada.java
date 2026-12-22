@@ -3,7 +3,9 @@ package ec.kalo.rutinas;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
-import ec.kalo.compartido.Sincronizable;
+import ec.kalo.rutinas.internal.dto.RutinasDtos;
+import ec.kalo.rutinas.internal.entity.ReglasRutina;
+import ec.kalo.compartido.ReglasDeSincronizacion;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
@@ -15,10 +17,10 @@ import jakarta.validation.constraints.Size;
 
 /**
  * Una serie hecha, tal como viaja en la sincronización. Va por nombre de ejercicio y no por id, así el progreso
- * sobrevive aunque se borre la rutina. Es parte de la API pública del módulo.
+ * sobrevive aunque se borre la rutina. Es parte de la API del módulo.
  */
 public record SerieSincronizada(
-		@NotNull(message = Sincronizable.FALTA_ID)
+		@NotNull(message = ReglasDeSincronizacion.FALTA_ID)
 		UUID id,
 
 		@NotBlank(message = RutinasDtos.NOMBRE_EJERCICIO_VACIO)
@@ -39,7 +41,7 @@ public record SerieSincronizada(
 		@PastOrPresent(message = RutinasDtos.SERIE_EN_EL_FUTURO)
 		LocalDateTime realizadaEn,
 
-		@NotNull(message = Sincronizable.FALTA_MODIFICADO_EN)
+		@NotNull(message = ReglasDeSincronizacion.FALTA_MODIFICADO_EN)
 		LocalDateTime modificadoEn,
 
 		boolean borrado) {

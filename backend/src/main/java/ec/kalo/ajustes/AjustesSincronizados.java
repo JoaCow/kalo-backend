@@ -4,7 +4,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
 
-import ec.kalo.compartido.Sincronizable;
+import ec.kalo.ajustes.internal.dto.ReglasAjustes;
+import ec.kalo.compartido.ReglasDeSincronizacion;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -12,8 +13,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
 /**
- * Los ajustes de la app (hay uno solo, sin id), tal como viajan en la sincronización. Llegan siempre completos: lo que
- * falta se guarda como {@code null} (no definido). Son datos de salud: no se escriben en el log. API pública del módulo.
+ * Los ajustes de la app (hay uno solo, sin id), tal como viajan en la sincronización y en {@code /ajustes}. Llegan siempre completos: lo que
+ * falta se guarda como {@code null} (no definido). Son datos de salud: no se escriben en el log. Es parte de la API del módulo.
  */
 public record AjustesSincronizados(
 		@NotNull(message = "Falta la meta de kcal diaria.")
@@ -48,7 +49,7 @@ public record AjustesSincronizados(
 		@Pattern(regexp = ReglasAjustes.OBJETIVOS_PESO, message = ReglasAjustes.OBJETIVO_PESO_INVALIDO)
 		String objetivoPeso,
 
-		@NotNull(message = Sincronizable.FALTA_MODIFICADO_EN)
+		@NotNull(message = ReglasDeSincronizacion.FALTA_MODIFICADO_EN)
 		LocalDateTime modificadoEn) {
 
 	/** Sin fecha de nacimiento no hay nada que revisar. */

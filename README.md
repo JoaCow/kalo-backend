@@ -7,40 +7,60 @@ conexión y se sincroniza con este backend.
 Este repositorio tiene **solo el backend** (Java + Spring Boot + PostgreSQL) y los documentos que pide la rúbrica del
 proyecto grupal de Lenguaje de Programación 2. La app de iPhone (SwiftUI) vive en otro repositorio.
 
-## Cómo se ve la app hoy
+## Video de demostración
 
-<img src="docs/capturas/hoy.png" alt="Pantalla Hoy de Kalo: calorías del día, gráfico de macros, tarjetas de proteínas, carbohidratos y grasas, y la barra de navegación" width="320">
+[![Recorrido por la app de Kalo en el simulador: inicio de sesión, Hoy, rutinas, progreso y perfil](docs/video/demo-kalo.gif)](docs/video/demo-kalo.mp4)
 
-Pantalla "Hoy" en el simulador del iPhone 14 Pro, sin datos cargados.
+Recorrido en el simulador del iPhone 14 Pro, conectado a este backend y con datos ficticios: inicio de sesión, pantalla
+Hoy, rutinas, músculos trabajados en la semana y perfil. [Ver el video en MP4](docs/video/demo-kalo.mp4).
 
 ## Estado frente a la rúbrica
 
-Vamos en la dirección que marca la rúbrica: el back está en capas, con SOLID, PostgreSQL, validación en tres barreras
-y una operación transaccional de todo o nada. Lo que falta está explicado abajo.
-
 | Criterio | Estado | Detalle |
 | --- | --- | --- |
-| 1. Base de datos | ✅ Hecho | 7 tablas, PK `BIGINT GENERATED ALWAYS AS IDENTITY`, FK, `CHECK`, `UNIQUE`, índices, [`bd/bd.sql`](bd/bd.sql) con semilla y [modelo ER](docs/modelo-er.md). |
-| 2. Transacciones por REST | ✅ Hecho | `@RestController` bajo `/api/v1`, Controller → Service → Repository, DTO (`record`), errores Problem Details y códigos 201, 204, 400, 401 y 404. La sincronización guarda todo o nada en una sola transacción. |
-| 3. Validación | ✅ Hecho | Bean Validation y reglas de negocio en el back, `CHECK` en la base, y validación en los formularios de la app. |
-| 4. SOAP | ❌ No aplica | Ver "Por qué no hay SOAP". |
-| 5. Carga masiva | ❌ No aplica | Depende de SOAP y de un sistema externo que Kalo no tiene. |
-| 6. Seguridad | 🟡 En proceso | Ver "Seguridad". |
+| 1. Base de datos | ✅ Hecho | 15 tablas relacionadas, con PK, FK, `CHECK`, `UNIQUE` e índices. [`bd/bd.sql`](bd/bd.sql) con semilla y [modelo ER](docs/modelo-er.md). |
+| 2. Transacciones por REST | ✅ Hecho | `@RestController` bajo `/api/v1`, Controller → Service → Repository, DTO (`record`) y errores Problem Details. La sincronización guarda todo o nada en una sola transacción. |
+| 3. Validación | ✅ Hecho | Bean Validation y reglas de negocio en el back, `CHECK` en la base y validación en los formularios de la app. |
+| 4. SOAP | ✅ Hecho | Contrato WSDL y las operaciones `enviarLote` y `consultarCarga`. Ver "SOAP y carga masiva". |
+| 5. Carga masiva | ✅ Hecho | Lotes de 1 a 5000 socios, cada uno en su transacción, con los errores por línea. |
+| 6. Seguridad | ✅ Hecho | Login con JWT, contraseñas con BCrypt y roles `ADMIN` y `USUARIO`. Ver "Seguridad". |
 
-### Por qué no hay SOAP
+### SOAP y carga masiva
 
-Kalo es una **app móvil** que solo habla con su propio backend. No existe ningún sistema externo que le mande datos
-por lotes: para cumplir este punto habría que inventar uno. Los datos externos que usa (productos por código de barras)
-vienen de Open Food Facts, que es una API REST, no SOAP.
+SmartFit es un gimnasio **simulado** que envía sus socios por SOAP. El contrato está en `/ws/smartfit.wsdl` y las
+peticiones van por `POST` a `/ws`, con la credencial en el encabezado del mensaje. Una fila inválida se rechaza con su
+línea y su motivo, sin detener el resto del lote. La cédula es única, así que repetir un envío no duplica socios.
+
+Con el backend encendido y la misma `KALO_SMARTFIT_CLAVE` en las dos terminales:
+
+```bash
+cd backend && ./demo-soap.sh
+```
+
+```bash
+cd backend && ./carga-masiva-soap.py 10000
+```
+
+Mediciones en una MacBook Air M3, con el cliente, el backend y la base en la misma máquina:
+
+| Prueba | Filas | Tiempo | Filas por segundo |
+| --- | --- | --- | --- |
+| De una en una | 10 000 | 15,20 s | 658 |
+| Lotes de 1000 | 10 000 | 0,88 s | 11 400 |
+| Lotes de 1000, con 2 % de filas inválidas | 50 000 | 3,40 s | 14 703 |
 
 ### Seguridad
 
-Hoy todas las rutas exigen `Authorization: Bearer <clave>`: sin clave, o con una equivocada, responden **401**. La clave
-se lee de la variable de entorno `KALO_CLAVE` (nunca está en el código ni en Git), debe tener al menos 32 caracteres y
-se compara en tiempo constante. Por defecto el servidor solo escucha en `127.0.0.1`.
+- `POST /auth/registro` y `POST /auth/login` devuelven un JWT (HS256) que dura 7 días. Va en `Authorization: Bearer <token>`.
+- Las contraseñas se guardan solo como hash BCrypt.
+- Cada usuario ve solo sus datos: un id ajeno responde **404**.
+- Los secretos se leen de variables de entorno y nunca están en el código. Por defecto el servidor solo escucha en `127.0.0.1`.
 
-El **login con JWT, usuarios con BCrypt y roles está planificado**, pero todavía no empezó: la prioridad actual del
-proyecto es la IA para reconocer la comida con la cámara.
+| Ruta | Sin token | `USUARIO` | `ADMIN` |
+| --- | --- | --- | --- |
+| `/auth/registro`, `/auth/login` | sí | sí | sí |
+| `/admin/**` | 401 | 403 | sí |
+| Las demás | 401 | solo sus datos | solo sus datos |
 
 ## Cómo levantarlo
 
@@ -68,7 +88,9 @@ Variables de entorno (todas opcionales en local):
 | --- | --- | --- |
 | `KALO_DB_NOMBRE`, `KALO_DB_USUARIO`, `KALO_DB_CLAVE` | Conexión a PostgreSQL | `kalo`, tu usuario, sin clave |
 | `KALO_DIRECCION` | Dirección donde escucha | `127.0.0.1` |
-| `KALO_CLAVE` | Clave Bearer de la API | Obligatoria fuera de `127.0.0.1` |
+| `KALO_JWT_SECRETO` | Firma los tokens (32 bytes o más) | Al azar en local; obligatoria fuera de `127.0.0.1` |
+| `KALO_ADMIN_USUARIO`, `KALO_ADMIN_CLAVE` | Crean el primer administrador | Ninguno |
+| `KALO_SMARTFIT_CLAVE` | Credencial del servicio SOAP | Ninguna |
 
 ### 3. Pruebas
 
@@ -80,20 +102,25 @@ Los tests de sincronización usan una base `kalo_tests` y se omiten si no existe
 
 ### 4. Probar con Insomnia
 
-Importa [`insomnia/kalo.json`](insomnia/kalo.json) y pon tu clave en la variable `clave` del entorno.
+Importa [`insomnia/kalo.json`](insomnia/kalo.json), inicia sesión y copia el token en la variable
+`token` del entorno. Para SOAP, pon la credencial en `claveSmartfit`.
 
 ## Endpoints (`/api/v1`)
 
 | Método | Ruta | Qué hace |
 | --- | --- | --- |
+| `POST` | `/auth/registro`, `/auth/login` | Crea una cuenta o inicia sesión, y devuelve el token. |
+| `GET` | `/auth/yo` | Usuario del token. |
 | `GET` | `/alimentos/{codigoBarras}` | Busca un producto en el catálogo propio y después en Open Food Facts. |
 | `PUT` | `/alimentos/{codigoBarras}` | Guarda o reemplaza un producto del catálogo propio. |
-| `POST` / `GET` / `DELETE` | `/comidas`, `/comidas?fecha=…`, `/comidas/{id}` | Registra, lista por día y borra comidas. |
-| `POST` / `GET` / `DELETE` | `/pesos`, `/pesos/{id}` | Registra, lista y borra el peso corporal. |
-| `POST` / `GET` / `DELETE` | `/rutinas`, `/rutinas/{id}` | Rutinas con sus ejercicios (relación 1:N). |
+| `POST` / `GET` / `PUT` / `DELETE` | `/comidas`, `/comidas?fecha=…`, `/comidas/{id}` | Registra, lista por día, edita y borra comidas. |
+| `POST` / `GET` / `PUT` / `DELETE` | `/pesos`, `/pesos/{id}` | Registra, lista, edita y borra el peso corporal. |
+| `POST` / `GET` / `PUT` / `DELETE` | `/rutinas`, `/rutinas/{id}` | Rutinas con sus ejercicios (relación 1:N). |
 | `POST` | `/ejercicios/{id}/series` | Anota una serie hecha. |
 | `GET` | `/ejercicios/{id}/progreso` | Historial del ejercicio y sugerencia del próximo peso. |
 | `DELETE` | `/series/{id}` | Borra una serie. |
+| `GET` / `PUT` | `/ajustes` | Meta y objetivos diarios. |
+| `GET` | `/admin/usuarios`, `/admin/cargas`, `/admin/cargas/{id}`, `/admin/socios` | Consultas del administrador, paginadas. |
 | `POST` | `/sincronizacion` | Sube los cambios del iPhone y baja los de la Mac, todo o nada. |
 
 Los `DELETE` hacen borrado lógico, para que el borrado también llegue al iPhone en la próxima sincronización.
@@ -101,8 +128,8 @@ Los `DELETE` hacen borrado lógico, para que el borrado también llegue al iPhon
 ## Organización
 
 Monolito modular con Spring Modulith (`backend/src/main/java/ec/kalo/`): un paquete por funcionalidad (`alimentos`,
-`registro`, `peso`, `rutinas`, `ajustes`, `sincronizacion`, `seguridad` y `compartido`). Lo que no es `public` no se
-puede usar desde otro módulo, y el test `ArquitecturaModularTests` falla si aparecen dependencias circulares.
+`registro`, `peso`, `rutinas`, `ajustes`, `reconocimiento`, `sincronizacion`, `usuarios`, `seguridad`, `smartfit` y
+`compartido`). Lo que no es `public` no se puede usar desde otro módulo, y el test `ArquitecturaModularTests` falla si aparecen dependencias circulares.
 
 ## Uso de IA
 

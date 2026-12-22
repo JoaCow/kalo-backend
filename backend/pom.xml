@@ -43,6 +43,20 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-webmvc</artifactId>
 		</dependency>
+		<!-- Login con JWT y roles (aprobadas por Joaquín el 2026-12-21; versiones de Spring Boot 4.2.0). -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-security</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+		</dependency>
+		<!-- SOAP para las cargas de SmartFit (aprobada por Joaquín el 2026-12-21; Spring-WS 5.1.0 de Boot 4.2.0). -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webservices</artifactId>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.modulith</groupId>
 			<artifactId>spring-modulith-starter-core</artifactId>
@@ -96,8 +110,8 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
 				<configuration>
-					<!-- Los tests no heredan la clave ni la dirección de la terminal: así siempre dan lo mismo. -->
-					<excludedEnvironmentVariables>KALO_CLAVE,KALO_DIRECCION</excludedEnvironmentVariables>
+					<!-- Los tests no heredan las claves ni la dirección de la terminal: así siempre dan lo mismo y nunca llaman a Gemini. -->
+					<excludedEnvironmentVariables>KALO_DIRECCION,GEMINI_API_KEY,KALO_JWT_SECRETO,KALO_ADMIN_USUARIO,KALO_ADMIN_CLAVE,KALO_SMARTFIT_CLAVE</excludedEnvironmentVariables>
 				</configuration>
 			</plugin>
 		</plugins>

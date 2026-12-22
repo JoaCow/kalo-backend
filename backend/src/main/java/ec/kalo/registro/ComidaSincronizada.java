@@ -4,7 +4,10 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 import ec.kalo.compartido.LimitesAlimento;
-import ec.kalo.compartido.Sincronizable;
+import jakarta.validation.constraints.Pattern;
+import ec.kalo.compartido.ReglasDeSincronizacion;
+import ec.kalo.registro.internal.dto.ComidaDtos;
+import ec.kalo.registro.internal.entity.ReglasComida;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -13,14 +16,18 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PastOrPresent;
 import jakarta.validation.constraints.Size;
 
-/** Una comida tal como viaja en la sincronización con el iPhone. Es parte de la API pública del módulo. */
+/** Una comida tal como viaja en la sincronización con el iPhone. Es parte de la API del módulo. */
 public record ComidaSincronizada(
-		@NotNull(message = Sincronizable.FALTA_ID)
+		@NotNull(message = ReglasDeSincronizacion.FALTA_ID)
 		UUID id,
 
 		@NotBlank(message = ComidaDtos.NOMBRE_VACIO)
 		@Size(max = ReglasComida.LONGITUD_MAXIMA_NOMBRE, message = ComidaDtos.NOMBRE_LARGO)
 		String nombre,
+
+		/** El producto del catálogo propio del que salió la comida; {@code null} si se escribió a mano. */
+		@Pattern(regexp = LimitesAlimento.PATRON_CODIGO_BARRAS, message = LimitesAlimento.CODIGO_INVALIDO)
+		String codigoBarras,
 
 		@NotNull(message = ComidaDtos.FALTAN_KCAL)
 		@DecimalMin(value = "0", message = ComidaDtos.KCAL_NEGATIVAS)
@@ -45,7 +52,7 @@ public record ComidaSincronizada(
 		@PastOrPresent(message = ComidaDtos.EN_EL_FUTURO)
 		LocalDateTime consumidaEn,
 
-		@NotNull(message = Sincronizable.FALTA_MODIFICADO_EN)
+		@NotNull(message = ReglasDeSincronizacion.FALTA_MODIFICADO_EN)
 		LocalDateTime modificadoEn,
 
 		boolean borrado) {
